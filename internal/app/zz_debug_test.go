@@ -29,6 +29,7 @@ func TestZZWaveDebug(t *testing.T) {
 	before := read()
 	e.drawWave(h.screen, &e.view.hw, now)
 	after := read()
+	h.shot("zz-wave")
 	n := 0
 	for i := range before {
 		if before[i] != after[i] {
