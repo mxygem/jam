@@ -33,6 +33,8 @@ type chartEdit struct {
 	drums   bool                  // a drum part: lanes are drum lanes, marks apply
 	mode    chart.DrumMode        // drums only: the kit layout
 	hist    undoStack[notesState] // undo and redo for this part
+	phr     chart.ProjPhrases     // star power, solo and fill phrases
+	pend    phrasePending         // a phrase whose start is marked
 }
 
 // cols is the number of lane columns the timeline shows.

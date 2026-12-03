@@ -53,10 +53,11 @@ func (u *undoStack[T]) forward(cur T) (T, bool) {
 	return next, true
 }
 
-// notesState is the state of a part's notes that undo restores.
+// notesState is the state of a part's notes and phrases that undo restores.
 type notesState struct {
 	notes []chart.ProjNote
 	mode  chart.DrumMode
+	phr   chart.ProjPhrases
 }
 
 func copyInts(src []int) []int {
@@ -84,7 +85,7 @@ func copyNotes(src []chart.ProjNote) []chart.ProjNote {
 
 // snapshot is the part's state now.
 func (e *chartEdit) snapshot() notesState {
-	return notesState{notes: copyNotes(e.notes), mode: e.mode}
+	return notesState{notes: copyNotes(e.notes), mode: e.mode, phr: copyPhrases(e.phr)}
 }
 
 // edit runs one change and records the state before it, but only when the
@@ -107,7 +108,7 @@ func (e *chartEdit) Undo() bool {
 	if !ok {
 		return false
 	}
-	e.notes, e.mode = copyNotes(prev.notes), prev.mode
+	e.notes, e.mode, e.phr = copyNotes(prev.notes), prev.mode, copyPhrases(prev.phr)
 	e.dirty = true
 	return true
 }
@@ -118,7 +119,7 @@ func (e *chartEdit) Redo() bool {
 	if !ok {
 		return false
 	}
-	e.notes, e.mode = copyNotes(next.notes), next.mode
+	e.notes, e.mode, e.phr = copyNotes(next.notes), next.mode, copyPhrases(next.phr)
 	e.dirty = true
 	return true
 }

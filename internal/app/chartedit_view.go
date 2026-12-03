@@ -65,6 +65,13 @@ func (e *ChartEditor) previewSig() uint64 {
 	mix(int64(e.key.Inst))
 	mix(int64(e.key.Diff))
 	mix(int64(e.ed.mode))
+	for _, list := range [][]chart.ProjSpan{e.ed.phr.StarPower, e.ed.phr.Solos, e.ed.phr.Fills} {
+		for _, p := range list {
+			mix(p.Start)
+			mix(p.End)
+		}
+		mix(-2)
+	}
 	for i := range e.ed.notes {
 		n := &e.ed.notes[i]
 		mix(n.Tick)
@@ -100,7 +107,8 @@ func (e *ChartEditor) syncView() {
 		return
 	}
 	v.sig = sig
-	v.track = e.c.PreviewTrack(e.key, e.ed.mode, e.ed.notes, e.tm, e.song.Ini)
+	ph := copyPhrases(e.ed.phr)
+	v.track = e.c.PreviewTrack(e.key, e.ed.mode, e.ed.notes, &ph, e.tm, e.song.Ini)
 	cc := *e.c
 	cc.Tempo = e.tm
 	v.chart = &cc
@@ -164,6 +172,7 @@ func (e *ChartEditor) drawHighway(dst *ebiten.Image, a *App) {
 	}
 	v.hw.Draw(dst, &v.frame)
 	e.drawEditOverlay(dst, &v.hw, now)
+	e.drawPhraseOverlay(dst, &v.hw, now)
 }
 
 // drawEditOverlay draws what only the editor has: the snap grid between the

@@ -42,6 +42,9 @@ type ProjTrack struct {
 	Resolution int        `json:"resolution"`
 	Mode       string     `json:"mode,omitempty"` // drums only: "4-lane", "pro" or "5-lane"
 	Notes      []ProjNote `json:"notes"`
+	// Phrases, when present, replace the chart's own star power, solo and fill
+	// phrases for the part. Absent, the chart's are kept.
+	Phrases *ProjPhrases `json:"phrases,omitempty"`
 }
 
 // parseDrumMode reads a drum mode name as DrumMode.String writes it.
@@ -149,7 +152,7 @@ func applyProjectTracks(c *Chart, dir string, ini *SongIni) error {
 			applyProjectDrums(c, key, pt)
 			continue
 		}
-		t := projectGuitarTrack(c, c.Tempo, key, pt.Notes, pt.Resolution, hopo, cutoff)
+		t := projectGuitarTrack(c, c.Tempo, key, pt.Notes, pt.Phrases, pt.Resolution, hopo, cutoff)
 		if len(t.Notes) == 0 {
 			delete(c.Tracks, key)
 			continue
@@ -170,7 +173,7 @@ func applyProjectDrums(c *Chart, key TrackKey, pt ProjTrack) {
 	} else if old != nil {
 		mode = old.DrumMode
 	}
-	t := projectDrumTrack(c, c.Tempo, key, pt.Notes, pt.Resolution, mode)
+	t := projectDrumTrack(c, c.Tempo, key, pt.Notes, pt.Phrases, pt.Resolution, mode)
 	if len(t.Notes) == 0 {
 		delete(c.Tracks, key)
 		return
@@ -181,19 +184,9 @@ func applyProjectDrums(c *Chart, key TrackKey, pt ProjTrack) {
 // projectGuitarTrack builds a guitar-style track from authored notes whose
 // ticks use resolution res, on tempo map tm. The chart's own star power, solo
 // and roll phrases for the part are kept by tick.
-func projectGuitarTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, res int, hopo, cutoff int64) *Track {
+func projectGuitarTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, ph *ProjPhrases, res int, hopo, cutoff int64) *Track {
 	rt := newRawTrack(key)
-	if old := c.Tracks[key]; old != nil {
-		for _, p := range old.StarPower {
-			rt.starPower = append(rt.starPower, span{p.StartTick, p.EndTick})
-		}
-		for _, p := range old.Solos {
-			rt.solos = append(rt.solos, span{p.StartTick, p.EndTick})
-		}
-		for _, p := range old.Rolls {
-			rt.rolls = append(rt.rolls, span{p.StartTick, p.EndTick})
-		}
-	}
+	addPhrases(c, rt, key, ph, res, false)
 	kinds := map[int64]NoteKind{}
 	for _, pn := range notes {
 		tick := scaleTick(pn.Tick, res, c.Resolution)
@@ -219,22 +212,9 @@ func projectGuitarTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, 
 
 // projectDrumTrack builds a drum track from authored notes with the chart's
 // drum builder. The chart's own phrases for the part are kept by tick.
-func projectDrumTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, res int, mode DrumMode) *Track {
+func projectDrumTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, ph *ProjPhrases, res int, mode DrumMode) *Track {
 	rt := newRawTrack(key)
-	if old := c.Tracks[key]; old != nil {
-		for _, p := range old.StarPower {
-			rt.starPower = append(rt.starPower, span{p.StartTick, p.EndTick})
-		}
-		for _, p := range old.Solos {
-			rt.solos = append(rt.solos, span{p.StartTick, p.EndTick})
-		}
-		for _, p := range old.Fills {
-			rt.fills = append(rt.fills, span{p.StartTick, p.EndTick})
-		}
-		for _, p := range old.Rolls {
-			rt.rolls = append(rt.rolls, span{p.StartTick, p.EndTick})
-		}
-	}
+	addPhrases(c, rt, key, ph, res, true)
 	for _, pn := range notes {
 		tick := scaleTick(pn.Tick, res, c.Resolution)
 		for _, l := range pn.Lanes {
@@ -264,17 +244,18 @@ func projectDrumTrack(c *Chart, tm *TempoMap, key TrackKey, notes []ProjNote, re
 
 // PreviewTrack builds the track that authored notes (in the chart's own
 // resolution) would make, on tempo map tm, so the editor can draw them the way
-// the game plays them. Star power, solo and roll phrases come from the chart's
-// own part. The track may have no notes.
-func (c *Chart) PreviewTrack(key TrackKey, mode DrumMode, notes []ProjNote, tm *TempoMap, ini *SongIni) *Track {
+// the game plays them. Star power, solo and fill phrases are the project's
+// when ph is given, else the chart's own for the part. The track may have no
+// notes.
+func (c *Chart) PreviewTrack(key TrackKey, mode DrumMode, notes []ProjNote, ph *ProjPhrases, tm *TempoMap, ini *SongIni) *Track {
 	if key.Inst.IsDrums() {
-		return projectDrumTrack(c, tm, key, notes, c.Resolution, mode)
+		return projectDrumTrack(c, tm, key, notes, ph, c.Resolution, mode)
 	}
 	cutoff := int64(0)
 	if v, ok := ini.Int("sustain_cutoff_threshold"); ok && v > 0 {
 		cutoff = v
 	}
-	return projectGuitarTrack(c, tm, key, notes, c.Resolution, hopoThresholdFor(c.Source, c.Resolution, ini), cutoff)
+	return projectGuitarTrack(c, tm, key, notes, ph, c.Resolution, hopoThresholdFor(c.Source, c.Resolution, ini), cutoff)
 }
 
 // ProjectNotes lists a track's notes as authored data, in the chart's own
