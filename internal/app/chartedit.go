@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"math"
 	"sort"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -67,6 +69,14 @@ type ChartEditor struct {
 	keys        editKeys
 	pads        *input.Mapper // the controller's frets, strum and pads
 	padBuf      []input.Mapped
+
+	hover       mouseCell // the row and lane under the pointer
+	hoverOK     bool
+	drag        mouseDrag
+	wave        atomic.Pointer[playback.Waveform] // the song's loudness, once decoded
+	waveStarted bool
+	waveOff     bool
+	waveCancel  context.CancelFunc
 }
 
 // laneKeys are the keys that work the lane columns: 1-5, and 6 for the
@@ -192,6 +202,9 @@ func (e *ChartEditor) bpmAt(tick int64) float64 {
 // leave stops the audio and returns to the song list. A song still loading
 // is closed as soon as it arrives, so its audio isn't leaked.
 func (e *ChartEditor) leave(a *App) {
+	if e.waveCancel != nil {
+		e.waveCancel()
+	}
 	if e.au != nil {
 		e.au.Pause()
 		e.au.Close()
@@ -438,6 +451,7 @@ func (e *ChartEditor) Update(a *App) error {
 				return nil
 			}
 			e.c, e.au = r.c, r.audio
+			e.startWave(a)
 			base, anchors, err := r.c.ProjectTempos(e.song.Dir, e.song.Ini)
 			if err != nil {
 				base, anchors = r.c.Tempo, nil
@@ -537,6 +551,10 @@ func (e *ChartEditor) updateNotes(a *App, now float64) {
 	} else {
 		e.navigateNotes()
 		e.viewTick = float64(e.ed.cursor)
+	}
+	e.mouseNotes(a, now)
+	if e.keys.just(ebiten.KeyW) && !e.ctrl() {
+		e.waveOff = !e.waveOff
 	}
 	if e.keys.repeat(ebiten.KeyBracketLeft) {
 		e.ed.coarser()
@@ -1100,7 +1118,7 @@ func (e *ChartEditor) drawSidebar(dst *ebiten.Image) {
 		e.drawPrompt(dst, x, y+170)
 		return
 	}
-	e.drawKeyHelp(dst, x, y+170)
+	e.drawKeyHelp(dst, x, y+150)
 }
 
 // drawKeyHelp lists the keys of the notes view under the sidebar.
@@ -1118,10 +1136,16 @@ func (e *ChartEditor) drawKeyHelp(dst *ebiten.Image, x, y float64) {
 			"P star power   O solo",
 		}
 	}
-	lines = append(lines, "N section (Shift+N removes)", "S sync point   Del remove note")
+	lines = append(lines, "N section (Shift+N removes)", "S sync point   Del remove note", "W waveform")
+	if e.ed.drums {
+		lines = append(lines, "Mouse: click a pad (kick is left of the lanes)", "Shift cymbal   Ctrl accent, ghost")
+	} else {
+		lines = append(lines, "Mouse: click a lane, drag up for a sustain")
+	}
+	lines = append(lines, "Right click removes   Wheel moves   Shift+wheel a beat")
 	for _, l := range lines {
-		render.Text(dst, l, render.Cond, 22, x, y, th.TextDim, render.Left)
-		y += 28
+		render.Text(dst, l, render.Cond, 21, x, y, th.TextDim, render.Left)
+		y += 22
 	}
 }
 
