@@ -18,18 +18,24 @@ func TestZZWaveDebug(t *testing.T) {
 	}
 	e.wave.Store(w)
 	h.idle(0.1)
-	img := ebiten.NewImage(1920, 1080)
 	e.view.hw.Cfg = e.highwayCfg(h.a)
 	now := e.viewSeconds()
 	t.Logf("now=%v look=%v peak=%v off=%v lanes=%d", now, e.view.hw.Cfg.Lookahead, w.Peak(now, now+1), e.waveOff, e.highwayLanes())
-	e.drawWave(img, &e.view.hw, now)
-	pix := make([]byte, 1920*1080*4)
-	img.ReadPixels(pix)
+	read := func() []byte {
+		p := make([]byte, 1920*1080*4)
+		h.screen.ReadPixels(p)
+		return p
+	}
+	before := read()
+	e.drawWave(h.screen, &e.view.hw, now)
+	after := read()
 	n := 0
-	for i := 3; i < len(pix); i += 4 {
-		if pix[i] != 0 {
+	for i := range before {
+		if before[i] != after[i] {
 			n++
 		}
 	}
-	t.Logf("lit pixels: %d", n)
+	t.Logf("changed bytes: %d", n)
 }
+
+var _ = ebiten.KeyA
