@@ -1061,5 +1061,6 @@ func TestChartEditorMouseWaveShot(t *testing.T) {
 	x, y := pointAt(h.a, e, e.ed.cursor+int64(e.ed.res), 3)
 	h.a.Mouse = Mouse{X: x, Y: y}
 	e.mouseNotes(h.a, 100)
+	e.drawMouseHover(h.screen, &e.view.hw, e.viewSeconds())
 	h.shot("chart-editor-mouse-wave")
 }
