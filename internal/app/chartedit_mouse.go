@@ -209,7 +209,7 @@ func (e *ChartEditor) drawMouseHover(dst *ebiten.Image, h *render.Highway, now f
 	}
 	s, y := h.Scale(z), h.Y(z)
 	x0, x1 := h.X(0, lanes, z), h.X(float64(lanes), lanes, z)
-	c := render.WithAlpha(th.Text, 0.4)
+	c := render.WithAlpha(th.Text, 0.8)
 	var b render.Batch
 	if e.ed.drums && e.hover.lane == chart.DrumKick {
 		b.Line(dst, x0-ceKickReach*s, y, x1, y, 8*s, render.WithAlpha(th.Text, 0.18), c)
@@ -219,7 +219,7 @@ func (e *ChartEditor) drawMouseHover(dst *ebiten.Image, h *render.Highway, now f
 			pos--
 		}
 		rx := (x1 - x0) / float64(lanes) * 0.38
-		b.Ellipse(dst, h.X(pos+0.5, lanes, z), y, rx, rx*0.45, c, render.WithAlpha(th.Text, 0.1))
+		b.Ellipse(dst, h.X(pos+0.5, lanes, z), y, rx, rx*0.45, c, render.WithAlpha(th.Text, 0.25))
 	}
 	b.Flush(dst)
 }
