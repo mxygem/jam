@@ -985,7 +985,7 @@ func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
 	h, e, _ := startEditor(t, dir, chart.Guitar)
 	h.idle(0.1)
 	step := e.ed.step()
-	row := 2 * int64(e.ed.res) // two beats up, an empty row
+	row := int64(e.ed.res) / 2 // half a beat up, an empty row
 	cursor := e.ed.cursor
 
 	// A click on an empty row of the yellow lane makes a note there.
