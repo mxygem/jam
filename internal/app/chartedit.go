@@ -42,6 +42,8 @@ type ChartEditor struct {
 	base      *chart.TempoMap               // the project's tempo before sync points
 	tm        *chart.TempoMap               // base with the sync points: ticks and song time
 	anchors   []chart.Anchor                // sync points, sorted by tick
+	tmRev     int                           // counts tempo map rebuilds, so the highway view notices
+	view      editView                      // the highway the notes are drawn on
 	syncDirty bool                          // sync points changed and not yet saved
 	ed        *chartEdit                    // notes of the current part
 	parts     map[chart.TrackKey]*chartEdit // every part opened this session, with its unsaved work
@@ -140,6 +142,7 @@ func (e *ChartEditor) dirty() bool {
 func (e *ChartEditor) setAnchors(points []chart.Anchor) {
 	e.anchors = chart.ValidAnchors(points)
 	e.tm = e.base.WithAnchors(e.anchors)
+	e.tmRev++
 }
 
 // addSync pins tick to song time sec. It is refused when the point would
@@ -881,11 +884,12 @@ func (e *ChartEditor) Draw(dst *ebiten.Image, a *App) {
 		return
 	}
 
-	e.drawTimeline(dst)
 	if e.mode == modeLyrics {
+		e.drawTimeline(dst)
 		e.drawLyricsSidebar(dst)
 		Footer(dst, "Tap "+e.tapKey.String()+" to time   Ctrl+V paste   Ctrl+K tap key   Space next word   Ctrl+Space play   Tab notes   Ctrl+S save   Esc back")
 	} else {
+		e.drawHighway(dst, a)
 		e.drawSidebar(dst)
 		if e.ed.drums {
 			Footer(dst, "Space play/pause   1-6 pads   Ctrl+1-6 accent/ghost   Shift+1-6 cymbal   X double kick   M kit   Del remove   Up/Down Left/Right move   [ ] snap   S sync (playing)   Tab lyrics   Ctrl+S save   Esc back")
@@ -931,11 +935,7 @@ func (e *ChartEditor) drawTimeline(dst *ebiten.Image) {
 		render.FillRect(dst, ceLaneX-14, y, ceLaneSpan+28, h, c)
 	}
 
-	if e.mode == modeLyrics {
-		e.drawLyricsTimeline(dst, bottom)
-	} else {
-		e.drawNotes(dst, bottom)
-	}
+	e.drawLyricsTimeline(dst, bottom)
 
 	// Sync points.
 	for _, a := range e.anchors {
@@ -947,75 +947,8 @@ func (e *ChartEditor) drawTimeline(dst *ebiten.Image) {
 		render.Text(dst, "sync", render.Cond, 22, ceLaneX+ceLaneSpan+26, y-12, th.StarPower, render.Left)
 	}
 
-	// Cursor row and hit line.
+	// Hit line.
 	render.FillRect(dst, ceLaneX-14, ceHitY-2, ceLaneSpan+28, 4, th.Accent)
-	if e.mode == modeNotes {
-		cy := e.tickY(float64(ed.cursor))
-		render.StrokeRect(dst, ceLaneX-14, cy-18, ceLaneSpan+28, 36, 2, th.StarPower)
-	}
-	for l := 0; l < ed.cols(); l++ {
-		render.Text(dst, e.laneName(l), render.CondBold, 26,
-			e.colCenter(l), ceHitY+24, e.laneColor(l), render.Center)
-	}
-}
-
-// drawNotes paints the notes, their sustains and, for drums, their marks.
-func (e *ChartEditor) drawNotes(dst *ebiten.Image, bottom float64) {
-	ed := e.ed
-	for i := range ed.notes {
-		n := &ed.notes[i]
-		y := e.tickY(float64(n.Tick))
-		if y < -60 || y > bottom+60 {
-			continue
-		}
-		if n.Length > 0 {
-			yEnd := e.tickY(float64(n.Tick + n.Length))
-			for _, l := range n.Lanes {
-				if l == chart.LaneOpen && !ed.drums {
-					continue
-				}
-				render.FillRect(dst, e.colCenter(l)-7, yEnd, 14, y-yEnd, render.WithAlpha(e.laneColor(l), 0.6))
-			}
-		}
-		for _, l := range n.Lanes {
-			x := e.colCenter(l)
-			if l == chart.LaneOpen && !ed.drums {
-				render.RoundRect(dst, ceLaneX, y-10, ceLaneSpan, 20, 10, render.WithAlpha(th.TextDim, 0.7))
-				continue
-			}
-			render.RoundRect(dst, x-34, y-16, 68, 32, 9, e.laneColor(l))
-			switch n.Kind {
-			case "hopo":
-				render.Text(dst, "H", render.CondBold, 22, x, y-13, th.Text, render.Center)
-			case "tap":
-				render.Text(dst, "T", render.CondBold, 22, x, y-13, th.Text, render.Center)
-			}
-			if ed.drums {
-				e.drawDrumMarks(dst, n, l, x, y)
-			}
-		}
-	}
-}
-
-// drawDrumMarks writes a drum's cymbal, accent and ghost marks on its gem, and
-// the double kick on a kick.
-func (e *ChartEditor) drawDrumMarks(dst *ebiten.Image, n *chart.ProjNote, l int, x, y float64) {
-	var marks string
-	if hasLane(n.Cymbals, l) {
-		marks += "C"
-	}
-	if hasLane(n.Accents, l) {
-		marks += "A"
-	}
-	if hasLane(n.Ghosts, l) {
-		marks += "g"
-	}
-	if l == chart.DrumKick && n.TwoX {
-		marks += "2x"
-	}
-	if marks != "" {
-		render.Text(dst, marks, render.CondBold, 22, x, y-13, th.Text, render.Center)
-	}
 }
 
 // laneName is the label of a lane column: the fret letter, or the drum pad.
@@ -1056,15 +989,6 @@ func (e *ChartEditor) laneColor(l int) color.Color {
 	}
 	return th.Lanes[0]
 }
-
-// colW is the width of one lane column; a five-lane kit has six.
-func (e *ChartEditor) colW() float64 { return ceLaneSpan / float64(e.ed.cols()) }
-
-// colX is the left edge of lane column l.
-func (e *ChartEditor) colX(l int) float64 { return ceLaneX + float64(l)*e.colW() }
-
-// colCenter is the middle of lane column l.
-func (e *ChartEditor) colCenter(l int) float64 { return e.colX(l) + e.colW()/2 }
 
 // drawLyricsTimeline shows each syllable at its time, the selected one lit.
 func (e *ChartEditor) drawLyricsTimeline(dst *ebiten.Image, bottom float64) {
