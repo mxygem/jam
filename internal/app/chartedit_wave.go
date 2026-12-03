@@ -49,7 +49,7 @@ func (e *ChartEditor) drawWave(dst *ebiten.Image, h *render.Highway, now float64
 			y0, y1 := h.Y(prevZ), h.Y(z)
 			left, right := h.X(0, lanes, z), h.X(float64(lanes), lanes, z)
 			cx, half := (left+right)/2, (right-left)/2*0.96*amp
-			c := render.WithAlpha(th.Accent, 0.30*(1-0.7*math.Max(0, z)))
+			c := render.WithAlpha(th.Text, 0.34*(1-0.6*math.Max(0, z)))
 			b.Line(dst, cx-half, (y0+y1)/2, cx+half, (y0+y1)/2, math.Abs(y0-y1)+1, c, c)
 		}
 		prevZ = z
