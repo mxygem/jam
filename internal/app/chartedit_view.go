@@ -171,8 +171,10 @@ func (e *ChartEditor) drawHighway(dst *ebiten.Image, a *App) {
 		}
 	}
 	v.hw.Draw(dst, &v.frame)
+	e.drawWave(dst, &v.hw, now)
 	e.drawEditOverlay(dst, &v.hw, now)
 	e.drawPhraseOverlay(dst, &v.hw, now)
+	e.drawMouseHover(dst, &v.hw, now)
 }
 
 // drawEditOverlay draws what only the editor has: the snap grid between the

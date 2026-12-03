@@ -965,3 +965,79 @@ func TestPhraseKeysMarkStarPowerAndSolo(t *testing.T) {
 		h.shot("chart-editor-phrases")
 	}
 }
+
+// pointAt is the screen position of a lane on a grid row, for mouse tests.
+func pointAt(a *App, e *ChartEditor, tick int64, lane int) (x, y float64) {
+	h := &e.view.hw
+	h.Cfg = e.highwayCfg(a)
+	z := h.Z(e.tm.Seconds(tick) - e.viewSeconds())
+	pos := float64(lane)
+	if e.ed.drums {
+		pos--
+	}
+	return h.X(pos+0.5, e.highwayLanes(), z), h.Y(z)
+}
+
+func mouseAt(a *App, x, y float64) { a.Mouse = Mouse{X: x, Y: y} }
+
+func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
+	dir := editorSong(t) // a chord at tick 0 and a note on beat 2 (tick 192)
+	h, e, _ := startEditor(t, dir, chart.Guitar)
+	h.idle(0.1)
+	step := e.ed.step()
+	row := 2 * int64(e.ed.res) // two beats up, an empty row
+	cursor := e.ed.cursor
+
+	// A click on an empty row of the yellow lane makes a note there.
+	x, y := pointAt(h.a, e, row, 2)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Click, h.a.Mouse.Down = true, true
+	e.mouseNotes(h.a, 100)
+	if i := e.ed.index(row); i < 0 || !hasLane(e.ed.notes[i].Lanes, 2) {
+		t.Fatalf("click should add a yellow note at %d: %+v", row, e.ed.notes)
+	}
+	if e.ed.cursor != cursor {
+		t.Errorf("clicking moved the cursor from %d to %d", cursor, e.ed.cursor)
+	}
+
+	// Dragging up while the button is held stretches it into a sustain.
+	_, y2 := pointAt(h.a, e, row+2*int64(e.ed.res), 2)
+	mouseAt(h.a, x, y2)
+	h.a.Mouse.Down = true
+	e.mouseNotes(h.a, 100)
+	h.a.Mouse.Down = false
+	e.mouseNotes(h.a, 100)
+	if got := e.ed.notes[e.ed.index(row)].Length; got < 2*int64(e.ed.res)-step || got > 2*int64(e.ed.res)+step {
+		t.Errorf("sustain after drag = %d, want about %d", got, 2*e.ed.res)
+	}
+	if !e.ed.Undo() || e.ed.index(row) >= 0 {
+		t.Errorf("one undo should take the whole click and drag back")
+	}
+
+	// A click and release on an existing note takes that lane off it.
+	n := len(e.ed.notes)
+	x, y = pointAt(h.a, e, 192, 1)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Click, h.a.Mouse.Down = true, true
+	e.mouseNotes(h.a, 100)
+	h.a.Mouse.Click, h.a.Mouse.Down = false, false
+	e.mouseNotes(h.a, 100)
+	if len(e.ed.notes) != n-1 {
+		t.Errorf("click on a lone note should remove it: %d -> %d notes", n, len(e.ed.notes))
+	}
+
+	// Right click removes too; the wheel moves the cursor by a step.
+	x, y = pointAt(h.a, e, 0, 0)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Right = true
+	e.mouseNotes(h.a, 100)
+	if i := e.ed.index(0); i >= 0 && hasLane(e.ed.notes[i].Lanes, 0) {
+		t.Errorf("right click should remove the green lane from the chord")
+	}
+	mouseAt(h.a, 5, 5)
+	h.a.Mouse = Mouse{X: 5, Y: 5, Wheel: 1}
+	e.mouseNotes(h.a, 100)
+	if e.ed.cursor != cursor+step {
+		t.Errorf("wheel up should move the cursor one step later: %d", e.ed.cursor)
+	}
+}
