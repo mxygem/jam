@@ -42,6 +42,11 @@ type ChartEditor struct {
 	base      *chart.TempoMap               // the project's tempo before sync points
 	tm        *chart.TempoMap               // base with the sync points: ticks and song time
 	anchors   []chart.Anchor                // sync points, sorted by tick
+	secs      []chart.ProjSection           // practice sections, sorted by tick
+	secDirty  bool                          // sections changed and not yet saved
+	prompt    *namePrompt                   // a section name being typed
+	tmRev     int                           // counts tempo map rebuilds, so the highway view notices
+	view      editView                      // the highway the notes are drawn on
 	syncDirty bool                          // sync points changed and not yet saved
 	ed        *chartEdit                    // notes of the current part
 	parts     map[chart.TrackKey]*chartEdit // every part opened this session, with its unsaved work
@@ -133,13 +138,14 @@ func (e *ChartEditor) dirty() bool {
 	if e.anyPartDirty() {
 		return true
 	}
-	return e.syncDirty || (e.lyr != nil && e.lyr.dirty)
+	return e.syncDirty || e.secDirty || (e.lyr != nil && e.lyr.dirty)
 }
 
 // setAnchors replaces the sync points and rebuilds the tempo map that uses them.
 func (e *ChartEditor) setAnchors(points []chart.Anchor) {
 	e.anchors = chart.ValidAnchors(points)
 	e.tm = e.base.WithAnchors(e.anchors)
+	e.tmRev++
 }
 
 // addSync pins tick to song time sec. It is refused when the point would
@@ -209,6 +215,7 @@ func (e *ChartEditor) partEdit(key chart.TrackKey) *chartEdit {
 		return p
 	}
 	p := newChartEdit(e.c.Resolution, e.c.ProjectNotes(key))
+	p.phr = e.c.ProjectPhrases(key)
 	p.drums = key.Inst.IsDrums()
 	if t := e.c.Track(key.Inst, key.Diff); t != nil && p.drums {
 		p.mode = t.DrumMode
@@ -294,6 +301,8 @@ func (e *ChartEditor) save(now float64) {
 					Resolution: p.res,
 					Notes:      p.notes,
 				}
+				ph := copyPhrases(p.phr)
+				pt.Phrases = &ph
 				if p.drums {
 					pt.Mode = p.mode.String()
 				}
@@ -315,6 +324,13 @@ func (e *ChartEditor) save(now float64) {
 			return
 		}
 		e.syncDirty = false
+	}
+	if e.secDirty {
+		if err := chart.SaveProjectSections(dir, e.secs); err != nil {
+			e.setStatus(now, "Sections not saved: "+err.Error())
+			return
+		}
+		e.secDirty = false
 	}
 	if e.lyr != nil && e.lyr.dirty {
 		pv, err := chart.LoadProjectVocals(dir)
@@ -458,8 +474,17 @@ func (e *ChartEditor) Update(a *App) error {
 		e.assignTapKey(a, now)
 		return nil
 	}
+	// A section name being typed takes every key.
+	if e.prompt != nil {
+		e.updatePrompt(now)
+		return nil
+	}
 	// Keys that work the same in both modes.
 	switch {
+	case e.keys.just(ebiten.KeyEscape) && e.mode == modeNotes && e.ed.pend.on:
+		e.ed.pend = phrasePending{}
+		e.setStatus(now, "Phrase start cleared.")
+		return nil
 	case e.keys.just(ebiten.KeyEscape):
 		if e.dirty() && !e.confirmExit {
 			e.confirmExit = true
@@ -557,6 +582,22 @@ func (e *ChartEditor) updateNotes(a *App, now float64) {
 	}
 	if e.keys.just(ebiten.KeyS) && !e.ctrl() {
 		e.syncKey(now)
+	}
+	if !e.ctrl() {
+		switch {
+		case e.keys.just(ebiten.KeyP):
+			e.setStatus(now, e.ed.PhraseKey(phraseStarPower))
+		case e.keys.just(ebiten.KeyO):
+			e.setStatus(now, e.ed.PhraseKey(phraseSolo))
+		case e.keys.just(ebiten.KeyF):
+			if e.ed.drums {
+				e.setStatus(now, e.ed.PhraseKey(phraseFill))
+			} else {
+				e.setStatus(now, "Drum fills are for drum parts.")
+			}
+		case e.keys.just(ebiten.KeyN):
+			e.sectionKey(now)
+		}
 	}
 	if e.keys.repeat(ebiten.KeyDelete) || e.keys.repeat(ebiten.KeyBackspace) {
 		e.ed.DeleteAtCursor()
@@ -881,17 +922,14 @@ func (e *ChartEditor) Draw(dst *ebiten.Image, a *App) {
 		return
 	}
 
-	e.drawTimeline(dst)
 	if e.mode == modeLyrics {
+		e.drawTimeline(dst)
 		e.drawLyricsSidebar(dst)
 		Footer(dst, "Tap "+e.tapKey.String()+" to time   Ctrl+V paste   Ctrl+K tap key   Space next word   Ctrl+Space play   Tab notes   Ctrl+S save   Esc back")
 	} else {
+		e.drawHighway(dst, a)
 		e.drawSidebar(dst)
-		if e.ed.drums {
-			Footer(dst, "Space play/pause   1-6 pads   Ctrl+1-6 accent/ghost   Shift+1-6 cymbal   X double kick   M kit   Del remove   Up/Down Left/Right move   [ ] snap   S sync (playing)   Tab lyrics   Ctrl+S save   Esc back")
-		} else {
-			Footer(dst, "Space play/pause   1-5 lanes   L sustain   Del remove   Up/Down Left/Right move   [ ] snap   S sync point (playing)   Shift+S remove   Tab lyrics   Ctrl+S save   Esc back")
-		}
+		Footer(dst, "Space play/pause   Arrows move   [ ] snap   Tab lyrics   Ctrl+Z undo   Ctrl+S save   Esc back")
 	}
 }
 
@@ -931,11 +969,7 @@ func (e *ChartEditor) drawTimeline(dst *ebiten.Image) {
 		render.FillRect(dst, ceLaneX-14, y, ceLaneSpan+28, h, c)
 	}
 
-	if e.mode == modeLyrics {
-		e.drawLyricsTimeline(dst, bottom)
-	} else {
-		e.drawNotes(dst, bottom)
-	}
+	e.drawLyricsTimeline(dst, bottom)
 
 	// Sync points.
 	for _, a := range e.anchors {
@@ -947,75 +981,8 @@ func (e *ChartEditor) drawTimeline(dst *ebiten.Image) {
 		render.Text(dst, "sync", render.Cond, 22, ceLaneX+ceLaneSpan+26, y-12, th.StarPower, render.Left)
 	}
 
-	// Cursor row and hit line.
+	// Hit line.
 	render.FillRect(dst, ceLaneX-14, ceHitY-2, ceLaneSpan+28, 4, th.Accent)
-	if e.mode == modeNotes {
-		cy := e.tickY(float64(ed.cursor))
-		render.StrokeRect(dst, ceLaneX-14, cy-18, ceLaneSpan+28, 36, 2, th.StarPower)
-	}
-	for l := 0; l < ed.cols(); l++ {
-		render.Text(dst, e.laneName(l), render.CondBold, 26,
-			e.colCenter(l), ceHitY+24, e.laneColor(l), render.Center)
-	}
-}
-
-// drawNotes paints the notes, their sustains and, for drums, their marks.
-func (e *ChartEditor) drawNotes(dst *ebiten.Image, bottom float64) {
-	ed := e.ed
-	for i := range ed.notes {
-		n := &ed.notes[i]
-		y := e.tickY(float64(n.Tick))
-		if y < -60 || y > bottom+60 {
-			continue
-		}
-		if n.Length > 0 {
-			yEnd := e.tickY(float64(n.Tick + n.Length))
-			for _, l := range n.Lanes {
-				if l == chart.LaneOpen && !ed.drums {
-					continue
-				}
-				render.FillRect(dst, e.colCenter(l)-7, yEnd, 14, y-yEnd, render.WithAlpha(e.laneColor(l), 0.6))
-			}
-		}
-		for _, l := range n.Lanes {
-			x := e.colCenter(l)
-			if l == chart.LaneOpen && !ed.drums {
-				render.RoundRect(dst, ceLaneX, y-10, ceLaneSpan, 20, 10, render.WithAlpha(th.TextDim, 0.7))
-				continue
-			}
-			render.RoundRect(dst, x-34, y-16, 68, 32, 9, e.laneColor(l))
-			switch n.Kind {
-			case "hopo":
-				render.Text(dst, "H", render.CondBold, 22, x, y-13, th.Text, render.Center)
-			case "tap":
-				render.Text(dst, "T", render.CondBold, 22, x, y-13, th.Text, render.Center)
-			}
-			if ed.drums {
-				e.drawDrumMarks(dst, n, l, x, y)
-			}
-		}
-	}
-}
-
-// drawDrumMarks writes a drum's cymbal, accent and ghost marks on its gem, and
-// the double kick on a kick.
-func (e *ChartEditor) drawDrumMarks(dst *ebiten.Image, n *chart.ProjNote, l int, x, y float64) {
-	var marks string
-	if hasLane(n.Cymbals, l) {
-		marks += "C"
-	}
-	if hasLane(n.Accents, l) {
-		marks += "A"
-	}
-	if hasLane(n.Ghosts, l) {
-		marks += "g"
-	}
-	if l == chart.DrumKick && n.TwoX {
-		marks += "2x"
-	}
-	if marks != "" {
-		render.Text(dst, marks, render.CondBold, 22, x, y-13, th.Text, render.Center)
-	}
 }
 
 // laneName is the label of a lane column: the fret letter, or the drum pad.
@@ -1056,15 +1023,6 @@ func (e *ChartEditor) laneColor(l int) color.Color {
 	}
 	return th.Lanes[0]
 }
-
-// colW is the width of one lane column; a five-lane kit has six.
-func (e *ChartEditor) colW() float64 { return ceLaneSpan / float64(e.ed.cols()) }
-
-// colX is the left edge of lane column l.
-func (e *ChartEditor) colX(l int) float64 { return ceLaneX + float64(l)*e.colW() }
-
-// colCenter is the middle of lane column l.
-func (e *ChartEditor) colCenter(l int) float64 { return e.colX(l) + e.colW()/2 }
 
 // drawLyricsTimeline shows each syllable at its time, the selected one lit.
 func (e *ChartEditor) drawLyricsTimeline(dst *ebiten.Image, bottom float64) {
@@ -1119,6 +1077,8 @@ func (e *ChartEditor) drawSidebar(dst *ebiten.Image) {
 	line("Notes", fmt.Sprintf("%d", len(ed.notes)))
 	line("Tempo here", fmt.Sprintf("%.1f BPM", e.bpmAt(ed.cursor)))
 	line("Sync points", fmt.Sprintf("%d", len(e.anchors)))
+	line("Section", e.sectionLabel())
+	line("Phrases here", ed.phrasesAt(ed.cursor))
 	if n := ed.NoteAtCursor(); n != nil {
 		desc := ""
 		for _, l := range n.Lanes {
@@ -1136,6 +1096,33 @@ func (e *ChartEditor) drawSidebar(dst *ebiten.Image) {
 		line("At cursor", "empty")
 	}
 	e.drawFileState(dst, x, y)
+	if e.prompt != nil {
+		e.drawPrompt(dst, x, y+170)
+		return
+	}
+	e.drawKeyHelp(dst, x, y+170)
+}
+
+// drawKeyHelp lists the keys of the notes view under the sidebar.
+func (e *ChartEditor) drawKeyHelp(dst *ebiten.Image, x, y float64) {
+	var lines []string
+	if e.ed.drums {
+		lines = []string{
+			"1-6 pads   Ctrl+1-6 accent, ghost",
+			"Shift+1-6 cymbal   X double kick   M kit",
+			"P star power   O solo   F fill",
+		}
+	} else {
+		lines = []string{
+			"1-5 notes   L sustain   T note type",
+			"P star power   O solo",
+		}
+	}
+	lines = append(lines, "N section (Shift+N removes)", "S sync point   Del remove note")
+	for _, l := range lines {
+		render.Text(dst, l, render.Cond, 22, x, y, th.TextDim, render.Left)
+		y += 28
+	}
 }
 
 // drawFileState writes whether the notes and lyrics are saved, and the status line.
@@ -1150,7 +1137,7 @@ func (e *ChartEditor) drawFileState(dst *ebiten.Image, x, y float64) {
 		render.Text(dst, "Song playing", render.Cond, 26, x, y+40, th.TextDim, render.Left)
 	}
 	if e.status != "" && clock.Now() < e.statusUntil {
-		drawWrapped(dst, e.status, render.UI, 26, x, 700, 640, th.Accent)
+		drawWrapped(dst, e.status, render.UI, 26, x, y+90, 640, th.Accent)
 	}
 }
 

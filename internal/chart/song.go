@@ -99,6 +99,9 @@ func (s *Song) LoadChart() (*Chart, error) {
 	if perr := applyProjectSync(c, s.Dir, s.Ini); perr != nil {
 		s.ProjectErr = perr
 	}
+	if perr := applyProjectSections(c, s.Dir); perr != nil && s.ProjectErr == nil {
+		s.ProjectErr = perr
+	}
 	if perr := applyProjectVocals(c, s.Dir, s.Ini); perr != nil {
 		s.ProjectErr = perr
 	}

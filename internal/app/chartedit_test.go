@@ -901,3 +901,67 @@ func TestAssignTapKeyCancelsAndRefusesSpace(t *testing.T) {
 		t.Error("Space must not become the tap key")
 	}
 }
+
+// movePast moves the cursor up with the arrow key until it reaches tick.
+func movePast(h *harness, keys *scriptedKeys, e *ChartEditor, tick int64) {
+	for i := 0; i < 400 && e.ed.cursor < tick; i++ {
+		press(h, keys, ebiten.KeyArrowUp)
+	}
+}
+
+func TestPhraseKeysMarkStarPowerAndSolo(t *testing.T) {
+	dir := t.TempDir()
+	chartText := "[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = B 120000\n}\n" +
+		"[ExpertSingle]\n{\n  0 = N 0 0\n  192 = N 1 0\n  384 = N 2 0\n  576 = N 3 0\n  768 = N 4 0\n  960 = N 0 0\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "notes.chart"), []byte(chartText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, e, keys := startEditor(t, dir, chart.Guitar)
+	press(h, keys, ebiten.KeyP) // star power starts at tick 0
+	movePast(h, keys, e, 384)
+	press(h, keys, ebiten.KeyP) // and ends at the note under the cursor
+	if len(e.ed.phr.StarPower) != 1 || e.ed.phr.StarPower[0].Start != 0 {
+		t.Fatalf("star power not marked: %+v (status %q)", e.ed.phr.StarPower, e.status)
+	}
+	movePast(h, keys, e, 576)
+	press(h, keys, ebiten.KeyO)
+	movePast(h, keys, e, 768)
+	press(h, keys, ebiten.KeyO)
+	if len(e.ed.phr.Solos) != 1 {
+		t.Fatalf("solo not marked: %+v (status %q)", e.ed.phr.Solos, e.status)
+	}
+	press(h, keys, ebiten.KeyN) // a section at the cursor
+	if e.prompt == nil {
+		t.Fatalf("N should ask for a section name")
+	}
+	typeChars(h, keys, "Chorus")
+	press(h, keys, ebiten.KeyEnter)
+	if e.prompt != nil || len(e.secs) != 1 || e.secs[0].Name != "Chorus" {
+		t.Fatalf("section not added: prompt %v secs %+v", e.prompt, e.secs)
+	}
+	keys.down[ebiten.KeyControlLeft] = true
+	press(h, keys, ebiten.KeyS)
+	keys.down[ebiten.KeyControlLeft] = false
+	if e.dirty() {
+		t.Fatalf("Ctrl+S should save: %q", e.status)
+	}
+	song, err := chart.LoadSongFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := song.LoadChart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ProjectPhrases(chart.TrackKey{Inst: chart.Guitar, Diff: chart.Expert}); len(got.StarPower) != 1 || len(got.Solos) != 1 {
+		t.Errorf("phrases not saved: %+v", got)
+	}
+	if len(c.Sections) != 1 || c.Sections[0].Name != "Chorus" {
+		t.Errorf("section not saved: %+v", c.Sections)
+	}
+	if os.Getenv("JAM_SHOTS") != "" {
+		press(h, keys, ebiten.KeyHome)
+		h.idle(0.1)
+		h.shot("chart-editor-phrases")
+	}
+}
