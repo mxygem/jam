@@ -1001,14 +1001,14 @@ func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
 	}
 
 	// Dragging up while the button is held stretches it into a sustain.
-	_, y2 := pointAt(h.a, e, row+2*int64(e.ed.res), 2)
+	_, y2 := pointAt(h.a, e, row+int64(e.ed.res), 2)
 	mouseAt(h.a, x, y2)
 	h.a.Mouse.Down = true
 	e.mouseNotes(h.a, 100)
 	h.a.Mouse.Down = false
 	e.mouseNotes(h.a, 100)
-	if got := e.ed.notes[e.ed.index(row)].Length; got < 2*int64(e.ed.res)-step || got > 2*int64(e.ed.res)+step {
-		t.Errorf("sustain after drag = %d, want about %d", got, 2*e.ed.res)
+	if got := e.ed.notes[e.ed.index(row)].Length; got < int64(e.ed.res)-step || got > int64(e.ed.res)+step {
+		t.Errorf("sustain after drag = %d, want about %d", got, e.ed.res)
 	}
 	if !e.ed.Undo() || e.ed.index(row) >= 0 {
 		t.Errorf("one undo should take the whole click and drag back")
@@ -1016,7 +1016,7 @@ func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
 
 	// A click and release on an existing note takes that lane off it.
 	n := len(e.ed.notes)
-	x, y = pointAt(h.a, e, 192, 1)
+	x, y = pointAt(h.a, e, 192, 4)
 	mouseAt(h.a, x, y)
 	h.a.Mouse.Click, h.a.Mouse.Down = true, true
 	e.mouseNotes(h.a, 100)
