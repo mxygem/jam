@@ -301,6 +301,8 @@ func (e *ChartEditor) save(now float64) {
 					Resolution: p.res,
 					Notes:      p.notes,
 				}
+				ph := copyPhrases(p.phr)
+				pt.Phrases = &ph
 				if p.drums {
 					pt.Mode = p.mode.String()
 				}
