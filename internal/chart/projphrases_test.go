@@ -37,9 +37,11 @@ func TestProjectPhrasesAbsentKeepsChartPhrases(t *testing.T) {
 	if err := SaveProjectTracks(dir, SetProjectTrack(tracks, key, pt)); err != nil {
 		t.Fatal(err)
 	}
+	// The chart's own star power (S 2 384 at tick 384) stays when the project
+	// part has no phrases block.
 	got := loadTestSong(t, dir).ProjectPhrases(key)
-	if len(got.StarPower) != 0 || len(got.Solos) != 0 {
-		t.Errorf("no phrases were authored or in the chart, got %+v", got)
+	if !reflect.DeepEqual(got.StarPower, []ProjSpan{{Start: 384, End: 768}}) || len(got.Solos) != 0 {
+		t.Errorf("chart phrases should be kept, got %+v", got)
 	}
 }
 
