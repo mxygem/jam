@@ -13,6 +13,7 @@ import (
 
 	"github.com/mxygem/jam/internal/chart"
 	"github.com/mxygem/jam/internal/input"
+	"github.com/mxygem/jam/internal/playback"
 )
 
 // scriptedKeys stands in for the keyboard: the keys listed in next count as
@@ -1040,4 +1041,25 @@ func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
 	if e.ed.cursor != cursor+step {
 		t.Errorf("wheel up should move the cursor one step later: %d", e.ed.cursor)
 	}
+}
+
+func TestChartEditorMouseWaveShot(t *testing.T) {
+	if os.Getenv("JAM_SHOTS") == "" {
+		t.Skip("set JAM_SHOTS to a folder to write screenshots")
+	}
+	dir := editorSong(t)
+	h, e, keys := startEditor(t, dir, chart.Guitar)
+	w := &playback.Waveform{PerSec: playback.WaveformRate, Peaks: make([]float32, 30*playback.WaveformRate)}
+	for i := range w.Peaks {
+		s := float64(i) / playback.WaveformRate
+		w.Peaks[i] = float32(0.25 + 0.7*math.Abs(math.Sin(s*5))*math.Abs(math.Sin(s*0.9)))
+	}
+	e.wave.Store(w)
+	press(h, keys, ebiten.KeyArrowUp)
+	press(h, keys, ebiten.KeyArrowUp)
+	h.idle(0.1)
+	x, y := pointAt(h.a, e, e.ed.cursor+int64(e.ed.res), 3)
+	h.a.Mouse = Mouse{X: x, Y: y}
+	e.mouseNotes(h.a, 100)
+	h.shot("chart-editor-mouse-wave")
 }
