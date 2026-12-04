@@ -13,6 +13,7 @@ import (
 
 	"github.com/mxygem/jam/internal/chart"
 	"github.com/mxygem/jam/internal/input"
+	"github.com/mxygem/jam/internal/playback"
 )
 
 // scriptedKeys stands in for the keyboard: the keys listed in next count as
@@ -964,4 +965,102 @@ func TestPhraseKeysMarkStarPowerAndSolo(t *testing.T) {
 		h.idle(0.1)
 		h.shot("chart-editor-phrases")
 	}
+}
+
+// pointAt is the screen position of a lane on a grid row, for mouse tests.
+func pointAt(a *App, e *ChartEditor, tick int64, lane int) (x, y float64) {
+	h := &e.view.hw
+	h.Cfg = e.highwayCfg(a)
+	z := h.Z(e.tm.Seconds(tick) - e.viewSeconds())
+	pos := float64(lane)
+	if e.ed.drums {
+		pos--
+	}
+	return h.X(pos+0.5, e.highwayLanes(), z), h.Y(z)
+}
+
+func mouseAt(a *App, x, y float64) { a.Mouse = Mouse{X: x, Y: y} }
+
+func TestMouseClicksPlaceSustainAndRemoveNotes(t *testing.T) {
+	dir := editorSong(t) // a chord at tick 0 and a note on beat 2 (tick 192)
+	h, e, _ := startEditor(t, dir, chart.Guitar)
+	h.idle(0.1)
+	step := e.ed.step()
+	row := int64(e.ed.res) / 2 // half a beat up, an empty row
+	cursor := e.ed.cursor
+
+	// A click on an empty row of the yellow lane makes a note there.
+	x, y := pointAt(h.a, e, row, 2)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Click, h.a.Mouse.Down = true, true
+	e.mouseNotes(h.a, 100)
+	if i := e.ed.index(row); i < 0 || !hasLane(e.ed.notes[i].Lanes, 2) {
+		t.Fatalf("click should add a yellow note at %d: %+v", row, e.ed.notes)
+	}
+	if e.ed.cursor != cursor {
+		t.Errorf("clicking moved the cursor from %d to %d", cursor, e.ed.cursor)
+	}
+
+	// Dragging up while the button is held stretches it into a sustain.
+	_, y2 := pointAt(h.a, e, row+int64(e.ed.res), 2)
+	mouseAt(h.a, x, y2)
+	h.a.Mouse.Down = true
+	e.mouseNotes(h.a, 100)
+	h.a.Mouse.Down = false
+	e.mouseNotes(h.a, 100)
+	if got := e.ed.notes[e.ed.index(row)].Length; got < int64(e.ed.res)-step || got > int64(e.ed.res)+step {
+		t.Errorf("sustain after drag = %d, want about %d", got, e.ed.res)
+	}
+	if !e.ed.Undo() || e.ed.index(row) >= 0 {
+		t.Errorf("one undo should take the whole click and drag back")
+	}
+
+	// A click and release on an existing note takes that lane off it.
+	n := len(e.ed.notes)
+	x, y = pointAt(h.a, e, 192, 4)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Click, h.a.Mouse.Down = true, true
+	e.mouseNotes(h.a, 100)
+	h.a.Mouse.Click, h.a.Mouse.Down = false, false
+	e.mouseNotes(h.a, 100)
+	if len(e.ed.notes) != n-1 {
+		t.Errorf("click on a lone note should remove it: %d -> %d notes", n, len(e.ed.notes))
+	}
+
+	// Right click removes too; the wheel moves the cursor by a step.
+	x, y = pointAt(h.a, e, 0, 0)
+	mouseAt(h.a, x, y)
+	h.a.Mouse.Right = true
+	e.mouseNotes(h.a, 100)
+	if i := e.ed.index(0); i >= 0 && hasLane(e.ed.notes[i].Lanes, 0) {
+		t.Errorf("right click should remove the green lane from the chord")
+	}
+	mouseAt(h.a, 5, 5)
+	h.a.Mouse = Mouse{X: 5, Y: 5, Wheel: 1}
+	e.mouseNotes(h.a, 100)
+	if e.ed.cursor != cursor+step {
+		t.Errorf("wheel up should move the cursor one step later: %d", e.ed.cursor)
+	}
+}
+
+func TestChartEditorMouseWaveShot(t *testing.T) {
+	if os.Getenv("JAM_SHOTS") == "" {
+		t.Skip("set JAM_SHOTS to a folder to write screenshots")
+	}
+	dir := editorSong(t)
+	h, e, keys := startEditor(t, dir, chart.Guitar)
+	w := &playback.Waveform{PerSec: playback.WaveformRate, Peaks: make([]float32, 30*playback.WaveformRate)}
+	for i := range w.Peaks {
+		s := float64(i) / playback.WaveformRate
+		w.Peaks[i] = float32(0.25 + 0.7*math.Abs(math.Sin(s*5))*math.Abs(math.Sin(s*0.9)))
+	}
+	e.wave.Store(w)
+	press(h, keys, ebiten.KeyArrowUp)
+	press(h, keys, ebiten.KeyArrowUp)
+	h.idle(0.1)
+	x, y := pointAt(h.a, e, e.ed.cursor+int64(e.ed.res), 3)
+	h.a.Mouse = Mouse{X: x, Y: y}
+	e.mouseNotes(h.a, 100)
+	e.drawMouseHover(h.screen, &e.view.hw, e.viewSeconds())
+	h.shot("chart-editor-mouse-wave")
 }
