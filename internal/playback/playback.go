@@ -59,7 +59,8 @@ type Song struct {
 func Silent(length float64) *Song { return &Song{silent: true, length: length} }
 
 // FindFFmpeg locates an ffmpeg binary: the configured path, PATH, then the
-// WinGet links folder on Windows.
+// WinGet links folder on Windows or Homebrew's folders on macOS (an app
+// opened from Finder gets a PATH without them).
 func FindFFmpeg(configured string) string {
 	if configured != "" {
 		if _, err := os.Stat(configured); err == nil {
@@ -68,6 +69,13 @@ func FindFFmpeg(configured string) string {
 	}
 	if p, err := exec.LookPath("ffmpeg"); err == nil {
 		return p
+	}
+	if runtime.GOOS == "darwin" {
+		for _, p := range brewFFmpeg {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
 	}
 	if runtime.GOOS == "windows" {
 		if la := os.Getenv("LOCALAPPDATA"); la != "" {
@@ -79,6 +87,9 @@ func FindFFmpeg(configured string) string {
 	}
 	return ""
 }
+
+// brewFFmpeg is where Homebrew puts ffmpeg: Apple Silicon, then Intel.
+var brewFFmpeg = []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"}
 
 // ErrNeedFFmpeg is returned for formats that need ffmpeg when none is found.
 var ErrNeedFFmpeg = errors.New("this song's audio needs ffmpeg (opus/flac); install it, e.g. `winget install ffmpeg`")
